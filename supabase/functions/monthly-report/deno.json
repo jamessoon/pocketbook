@@ -1,0 +1,5 @@
+{
+  "imports": {
+    "pptxgenjs": "npm:pptxgenjs@4.0.1"
+  }
+}
