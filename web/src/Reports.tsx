@@ -25,7 +25,7 @@ export function ReportSettings({household}:{household:Household}){
     if(result.error)throw result.error.code==='23505'?new Error('This recipient is already on the list.'):result.error
   },onSuccess:async(_,v)=>{if(!v.remove)setEmail('');await client.invalidateQueries({queryKey:key})}})
   return <section id="report-recipients" className="account-section"><div className="account-row"><h2>Monthly report emails</h2><Link to="/reports">Reports</Link></div>
-    <p>These recipients receive your household’s spending report each month.</p>
+    <p>These recipients receive your household’s spending report and PowerPoint analysis each month.</p>
     <form className="account-form" onSubmit={e=>{e.preventDefault();save.mutate({address:email.trim().toLowerCase(),remove:false})}}>
       <label>Recipient email<input type="email" required maxLength={254} value={email} onChange={e=>setEmail(e.target.value)}/></label>
       <button className="account-secondary" disabled={save.isPending}>Add recipient</button></form>
@@ -82,7 +82,7 @@ export function Reports({household}:{household:Household}){
     const messages:Record<string,string>={
       busy:'This report is being prepared. Refresh shortly.',
       already_sent:'This send request has already been processed.',
-      accepted:'Resend accepted '+newlyAccepted+' new email'+(newlyAccepted===1?'':'s')+'. Check the status for each recipient below.',
+      accepted:'Resend accepted '+newlyAccepted+' new email'+(newlyAccepted===1?'':'s')+' with the PowerPoint report attached. Check each recipient below.',
       partial:'Some recipients were not accepted by Resend. Retry the pending addresses below.',
       sent:'The server is using the old report function. Deploy the updated monthly-report function to send the selected month.',
       saved:'Report saved. Add recipients in Settings to send it.',
@@ -103,6 +103,6 @@ export function Reports({household}:{household:Household}){
       <p>For an accepted email that did not arrive, check its status in <a href="https://resend.com/emails" target="_blank" rel="noreferrer">Resend Emails</a> for a bounce, suppression or delivery issue.</p></section>}
     {query.isPending?<p>Loading reports…</p>:report?<><div className="section-head"><h2>{monthName(report.month)}</h2>
       <small>{lastSent?'Last emailed '+new Intl.DateTimeFormat('en-SG',{timeZone:household.timezone,day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'}).format(new Date(lastSent)):'Saved'}</small></div><ReportDetail report={report}/></>:
-      !query.error&&<section className="card"><h2>No saved report for {monthName(month)}</h2><p>Send report prepares this month’s figures and emails your listed recipients.</p></section>}
+      !query.error&&<section className="card"><h2>No saved report for {monthName(month)}</h2><p>Send report prepares this month’s figures and emails a PowerPoint analysis to your listed recipients.</p></section>}
   </section>
 }

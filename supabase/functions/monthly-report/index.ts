@@ -1,5 +1,7 @@
 import {createClient} from 'https://esm.sh/@supabase/supabase-js@2.49.8';
-import {deliverEmail,emailPayload,type ReportStats} from './report.ts';
+import {deliverEmail,emailWithPresentation,type ReportStats} from './report.ts';
+import {reportPresentation} from './presentation.ts';
+import type {ReportExpense} from './analysis.ts';
 const cors={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,apikey,x-client-info,content-type','Cache-Control':'no-store'};
 const reply=(status:number,data:unknown)=>Response.json(data,{status,headers:cors});
 const env=(key:string)=>Deno.env.get(key) || '';
@@ -63,6 +65,38 @@ Deno.serve(async req=>{
     const deliveryGroup=manualRequest || reportId;
     const from=env('REPORT_FROM_EMAIL'),resend=env('RESEND_API_KEY');
     if(!from || !resend)throw new Error('Report saved. Set RESEND_API_KEY and REPORT_FROM_EMAIL to send it.');
+    const owner=manualRequest?'manual_report_requests':'reports';
+    const ownerId=manualRequest || reportId;
+    const existing=await db.from(owner).select('presentation_base64').eq('id',ownerId).single();
+    if(existing.error)throw new Error('Could not read the report presentation. Apply the presentation migration.');
+    let presentation=existing.data.presentation_base64 as string|null;
+    if(!presentation){
+      const stop=new Date(stats.month+'T00:00:00Z');stop.setUTCMonth(stop.getUTCMonth()+1);
+      const categories=await db.from('categories').select('id,name').eq('household_id',household);
+      if(categories.error)throw new Error('Could not read report categories.');
+      const names=new Map(categories.data.map(c=>[c.id,c.name]));
+      const expenses:ReportExpense[]=[];
+      for(let page=0;page<20;page++){
+        const start=page*500;
+        const chunk=await db.from('expenses').select('spent_on,description,amount_sgd,is_fixed,trip_id,sgd_confirmed,category_id')
+          .eq('household_id',household).gte('spent_on',stats.month).lt('spent_on',stop.toISOString().slice(0,10))
+          .order('spent_on').order('id').range(start,start+499);
+        if(chunk.error)throw new Error('Could not read report expenses.');
+        expenses.push(...chunk.data.map(e=>({...e,amount_sgd:Number(e.amount_sgd),category_name:names.get(e.category_id) || 'Uncategorized'})));
+        if(chunk.data.length<500)break;
+        if(page===19)throw new Error('Report has too many expenses to attach a presentation.');
+      }
+      const generated=await reportPresentation(stats,expenses);
+      const saved=await db.from(owner).update({presentation_base64:generated}).eq('id',ownerId)
+        .is('presentation_base64',null).select('presentation_base64').maybeSingle();
+      if(saved.error)throw new Error('Could not save the report presentation.');
+      if(saved.data)presentation=saved.data.presentation_base64;
+      else{
+        const latest=await db.from(owner).select('presentation_base64').eq('id',ownerId).single();
+        if(latest.error || !latest.data.presentation_base64)throw new Error('Could not reuse the report presentation.');
+        presentation=latest.data.presentation_base64;
+      }
+    }
     const failures:string[]=[];
     const deliveries:{email:string;status:'accepted'|'already_accepted'|'pending'|'removed';error?:string}[]=[];
     let newlyAccepted=0, previouslyAccepted=0;
@@ -73,7 +107,8 @@ Deno.serve(async req=>{
         const current=await db.from('report_recipients').select('email').eq('household_id',household).eq('email',email).maybeSingle();
         if(current.error)throw new Error('Could not check the email subscription.');
         if(!current.data){deliveries.push({email,status:'removed'});continue;}
-        const saved=await db.from(table).upsert({[foreignKey]:deliveryGroup,email,payload:emailPayload(stats,from,email)},
+        const payload=emailWithPresentation(stats,from,email,presentation);
+        const saved=await db.from(table).upsert({[foreignKey]:deliveryGroup,email,payload},
           {onConflict:foreignKey+',email',ignoreDuplicates:true});
         if(saved.error)throw new Error('Could not prepare email delivery.');
         const lookup=await db.from(table).select('id,payload,first_attempt,provider_id').eq(foreignKey,deliveryGroup).eq('email',email).single();

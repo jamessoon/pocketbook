@@ -39,6 +39,12 @@ export function emailPayload(s:ReportStats,from:string,to:string){
   const html='<div style="max-width:560px;font:16px/1.5 Arial;color:#202d28"><h1>'+escape(subject)+'</h1>'+summaryHtml+'<p>All amounts in SGD</p><table width="100%">'+table+'</table></div>';
   return {from,to:[to],subject,html,text:subject+'\n\n'+summaryText+'\n\n'+rows.map(([k,v])=>k+': '+v).join('\n')};
 }
+export function emailWithPresentation(s:ReportStats,from:string,to:string,base64:string){
+  const mail=emailPayload(s,from,to);
+  return {...mail,text:mail.text+'\n\nPowerPoint spending report attached.',
+    html:mail.html.replace('</div>','<p>PowerPoint spending report attached.</p></div>'),
+    attachments:[{filename:'HHExpense-'+s.month.slice(0,7)+'-report.pptx',content:base64}]};
+}
 export function canRetry(firstAttempt:string,now=Date.now()){return now-Date.parse(firstAttempt)<23*60*60*1000}
 
 interface Delivery {id:string;payload:unknown;first_attempt:string;provider_id:string|null}

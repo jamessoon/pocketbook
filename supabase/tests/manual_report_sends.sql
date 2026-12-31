@@ -10,14 +10,18 @@ do $$ begin
 end $$;
 set local role service_role;
 do $$ declare h uuid:=current_setting('test.house')::uuid; m date:=(date_trunc('month',now() at time zone 'Asia/Singapore')-interval '1 month')::date;
- k1 uuid:=gen_random_uuid(); k2 uuid:=gen_random_uuid(); a jsonb;b jsonb;
+ k1 uuid:=gen_random_uuid(); k2 uuid:=gen_random_uuid(); a jsonb;b jsonb; cat uuid:=gen_random_uuid();
 begin
  a:=public.prepare_manual_report(h,(m-interval '1 year')::date,k1); -- older selected month
  if (a->'stats'->>'month')::date<>(m-interval '1 year')::date or a->>'status'<>'claimed' then raise exception 'Wrong manual month'; end if;
  perform public.finish_manual_report(k1,true);
  if public.prepare_manual_report(h,(m-interval '1 year')::date,k1)->>'status'<>'already_sent' then raise exception 'Manual retry duplicated'; end if;
+ insert into public.categories(id,household_id,name,color,icon) values(cat,h,'Food','#123456','basket');
+ insert into public.expenses(household_id,category_id,description,spent_on,amount_sgd,original_amount)
+   values(h,cat,'Lunch',(m-interval '1 year')::date,12,12);
  b:=public.prepare_manual_report(h,(m-interval '1 year')::date,k2);
  if b->>'status'<>'claimed' or a->>'id'<>b->>'id' then raise exception 'Second press skipped'; end if;
+ if (b->'stats'->>'total')::numeric<>12 or (a->'stats'->>'total')::numeric<>0 then raise exception 'New request did not refresh its snapshot'; end if;
  perform public.finish_manual_report(k2,true);
  a:=public.prepare_manual_report(h,m,gen_random_uuid());
  if a->>'status'<>'claimed' then raise exception 'First manual send failed'; end if;
