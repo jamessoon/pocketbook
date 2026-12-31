@@ -1,5 +1,5 @@
 import {createClient} from 'https://esm.sh/@supabase/supabase-js@2.49.8';
-import {deliverEmail,emailWithPresentation,type ReportStats} from './report.ts';
+import {deliverEmail,emailWithPresentation,ResendRejectedError,type ReportStats} from './report.ts';
 import {reportPresentation} from './presentation.ts';
 import type {ReportExpense} from './analysis.ts';
 const cors={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,apikey,x-client-info,content-type','Cache-Control':'no-store'};
@@ -115,15 +115,28 @@ Deno.serve(async req=>{
         if(saved.error)throw new Error('Could not prepare email delivery.');
         const lookup=await db.from(table).select('id,payload,first_attempt,provider_id').eq(foreignKey,deliveryGroup).eq('email',email).single();
         if(lookup.error)throw new Error('Could not read delivery status.');
-        const delivery=lookup.data;
+        let delivery=lookup.data;
         if(!delivery.provider_id && work.ai_text && delivery.payload.text.endsWith('\n\n'+work.ai_text)){
           throw new Error('A pending email from the earlier report format needs a Resend dashboard check before retrying.');
         }
         if(delivery.provider_id){previouslyAccepted++;deliveries.push({email,status:'already_accepted'});continue;}
-        await deliverEmail(delivery,resend,async providerId=>{
+        const mark=async(providerId:string)=>{
           const mark=await db.from(table).update({provider_id:providerId}).eq('id',delivery.id);
           if(mark.error)throw new Error('Could not record the accepted delivery. Retry from Reports.');
-        });
+        };
+        try {await deliverEmail(delivery,resend,mark)}
+        catch(error){
+          // A 403 is an explicit provider rejection, not an ambiguous send.
+          // If the sender secret changed, replace only this pending delivery
+          // with a new payload and idempotency key. Accepted peers are untouched.
+          if(!(error instanceof ResendRejectedError) || error.status!==403 || delivery.payload.from===from)throw error;
+          const replacement=emailWithPresentation(stats,from,email,presentation);
+          const refreshed=await db.from(table).update({id:crypto.randomUUID(),payload:replacement,first_attempt:new Date().toISOString()})
+            .eq('id',delivery.id).is('provider_id',null).select('id,payload,first_attempt,provider_id').maybeSingle();
+          if(refreshed.error || !refreshed.data)throw new Error('Could not refresh the rejected email. Check recipient status.');
+          delivery=refreshed.data;
+          await deliverEmail(delivery,resend,mark);
+        }
         newlyAccepted++;
         deliveries.push({email,status:'accepted'});
       }catch(error){

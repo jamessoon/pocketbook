@@ -1,5 +1,5 @@
 import {describe,it,expect,vi} from 'vitest'
-import {emailPayload,emailWithPresentation,spendingChange,highlights,canRetry,deliverEmail,type ReportStats} from './report'
+import {emailPayload,emailWithPresentation,spendingChange,highlights,canRetry,deliverEmail,ResendRejectedError,type ReportStats} from './report'
 const stats:ReportStats={month:'2025-05-01',budget:1000,total:50,fixed:0,daily:50,previous:40,unconfirmed:1,days_over:2,
   categories:[{id:'private-id',name:'House <b>rent</b>',icon:'home',amount:50,previous:40,prior_average:35}],
   trips:[{name:'Alex school trip',amount:20}],largest:[{description:'Alex <b> alex@example.test',icon:'custom-private-name',amount:50,spent_on:'2025-05-01',trip:false}]}
@@ -52,8 +52,9 @@ describe('report providers and delivery',()=>{
   it('shows the provider reason for a rejected recipient without exposing a raw response',async()=>{
     const delivery={id:'delivery2',payload:{to:['member@example.test']},first_attempt:new Date().toISOString(),provider_id:null}
     const send=vi.fn(async()=>Response.json({name:'validation_error',message:'You can only send testing emails to your own email address.'},{status:403}))
-    await expect(deliverEmail(delivery,'key',async()=>{},send)).rejects.toThrow(
-      'Resend rejected the email (403): You can only send testing emails to your own email address.')
+    await expect(deliverEmail(delivery,'key',async()=>{},send)).rejects.toMatchObject({
+      status:403,message:'Resend rejected the email (403): You can only send testing emails to your own email address.'})
+    expect(new ResendRejectedError(403,'Rejected')).toBeInstanceOf(Error)
   })
   it('stops ambiguous delivery retries before the provider forgets the key',()=>{
     expect(canRetry('2026-10-01T00:00:00Z',Date.parse('2026-10-01T22:59:00Z'))).toBe(true)

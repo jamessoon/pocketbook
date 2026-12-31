@@ -47,6 +47,10 @@ export function emailWithPresentation(s:ReportStats,from:string,to:string,base64
 }
 export function canRetry(firstAttempt:string,now=Date.now()){return now-Date.parse(firstAttempt)<23*60*60*1000}
 
+export class ResendRejectedError extends Error {
+  constructor(readonly status:number,message:string){super(message);this.name='ResendRejectedError'}
+}
+
 interface Delivery {id:string;payload:unknown;first_attempt:string;provider_id:string|null}
 export async function deliverEmail(d:Delivery,key:string,mark:(id:string)=>Promise<void>,send:typeof fetch=fetch){
   if(d.provider_id)return;
@@ -62,7 +66,8 @@ export async function deliverEmail(d:Delivery,key:string,mark:(id:string)=>Promi
       const details=await response.json().catch(()=>null);
       const reason=typeof details?.message==='string'
         ? details.message.replace(/\s+/g,' ').slice(0,240) : '';
-      throw new Error('Resend rejected the email ('+response.status+')'+(reason?': '+reason:'. Check the sender and retry.'));
+      throw new ResendRejectedError(response.status,
+        'Resend rejected the email ('+response.status+')'+(reason?': '+reason:'. Check the sender and retry.'));
     }
     const id=(await response.json()).id;
     if(typeof id!=='string' || !id)throw new Error('Resend did not confirm acceptance. Retry to check the same request.');

@@ -11,6 +11,7 @@ end $$;
 set local role service_role;
 do $$ declare h uuid:=current_setting('test.house')::uuid; m date:=(date_trunc('month',now() at time zone 'Asia/Singapore')-interval '1 month')::date;
  k1 uuid:=gen_random_uuid(); k2 uuid:=gen_random_uuid(); a jsonb;b jsonb; cat uuid:=gen_random_uuid();
+ old_delivery uuid; new_delivery uuid;
 begin
  if not has_table_privilege('service_role','public.categories','select') or
     not has_table_privilege('service_role','public.expenses','select') then
@@ -25,6 +26,17 @@ begin
  b:=public.prepare_manual_report(h,(m-interval '1 year')::date,k2);
  if b->>'status'<>'claimed' or a->>'id'<>b->>'id' then raise exception 'Second press skipped'; end if;
  if (b->'stats'->>'total')::numeric<>12 or (a->'stats'->>'total')::numeric<>0 then raise exception 'New request did not refresh its snapshot'; end if;
+ insert into public.manual_report_deliveries(request_id,email,payload)
+   values(k2,'test@example.test','{"from":"onboarding@resend.dev"}') returning id into old_delivery;
+ insert into public.manual_report_deliveries(request_id,email,payload,provider_id)
+   values(k2,'accepted@example.test','{"from":"onboarding@resend.dev"}','accepted');
+ update public.manual_report_deliveries set id=gen_random_uuid(),
+   payload='{"from":"reports@example.test"}',first_attempt=now()
+   where id=old_delivery and provider_id is null returning id into new_delivery;
+ if new_delivery is null or new_delivery=old_delivery or
+   (select payload->>'from' from public.manual_report_deliveries where id=new_delivery)<>'reports@example.test' or
+   (select count(*) from public.manual_report_deliveries where request_id=k2 and provider_id='accepted')<>1
+ then raise exception 'Rejected sender was not refreshed without changing accepted peers'; end if;
  perform public.finish_manual_report(k2,true);
  a:=public.prepare_manual_report(h,m,gen_random_uuid());
  if a->>'status'<>'claimed' then raise exception 'First manual send failed'; end if;
