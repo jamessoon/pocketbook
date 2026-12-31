@@ -47,7 +47,9 @@ Deno.serve(async req=>{
     }
     const recipients=await db.from('report_recipients').select('email').eq('household_id',household);
     if(recipients.error)throw new Error('Could not read report recipients.');
-    const addresses=manualRequest ? (work.recipients as string[]).filter(email=>recipients.data.some(row=>row.email===email)) : recipients.data.map(row=>row.email);
+    // Keep the original request's recipients on retries. A removed address is reported
+    // explicitly below instead of silently disappearing from the send result.
+    const addresses=manualRequest ? work.recipients as string[] : recipients.data.map(row=>row.email);
     async function finishManual(delivered:boolean){
       const result=await db.rpc('finish_manual_report',{p_request:manualRequest,p_delivered:delivered});
       if(result.error)throw new Error('Could not finish recording the send. Retry the same request.');
@@ -62,6 +64,7 @@ Deno.serve(async req=>{
     const from=env('REPORT_FROM_EMAIL'),resend=env('RESEND_API_KEY');
     if(!from || !resend)throw new Error('Report saved. Set RESEND_API_KEY and REPORT_FROM_EMAIL to send it.');
     const failures:string[]=[];
+    const deliveries:{email:string;status:'accepted'|'already_accepted'|'pending'|'removed';error?:string}[]=[];
     let newlyAccepted=0, previouslyAccepted=0;
     for(const email of addresses){
       if(!manualRequest)await ownedUpdate({lease_until:new Date(Date.now()+600000).toISOString()});
@@ -69,7 +72,7 @@ Deno.serve(async req=>{
         // Check the latest subscription and retain exactly the same payload and key across retries.
         const current=await db.from('report_recipients').select('email').eq('household_id',household).eq('email',email).maybeSingle();
         if(current.error)throw new Error('Could not check the email subscription.');
-        if(!current.data)continue;
+        if(!current.data){deliveries.push({email,status:'removed'});continue;}
         const saved=await db.from(table).upsert({[foreignKey]:deliveryGroup,email,payload:emailPayload(stats,from,email)},
           {onConflict:foreignKey+',email',ignoreDuplicates:true});
         if(saved.error)throw new Error('Could not prepare email delivery.');
@@ -79,19 +82,27 @@ Deno.serve(async req=>{
         if(!delivery.provider_id && work.ai_text && delivery.payload.text.endsWith('\n\n'+work.ai_text)){
           throw new Error('A pending email from the earlier report format needs a Resend dashboard check before retrying.');
         }
-        if(delivery.provider_id){previouslyAccepted++;continue;}
+        if(delivery.provider_id){previouslyAccepted++;deliveries.push({email,status:'already_accepted'});continue;}
         await deliverEmail(delivery,resend,async providerId=>{
           const mark=await db.from(table).update({provider_id:providerId}).eq('id',delivery.id);
           if(mark.error)throw new Error('Could not record the accepted delivery. Retry from Reports.');
         });
         newlyAccepted++;
-      }catch(error){failures.push(error instanceof Error?error.message:'Email delivery failed.');}
+        deliveries.push({email,status:'accepted'});
+      }catch(error){
+        const message=error instanceof Error?error.message:'Email delivery failed.';
+        failures.push(message);
+        deliveries.push({email,status:'pending',error:message});
+      }
     }
-    if(failures.length)throw new Error(failures.length+' delivery attempt(s) pending. '+failures[0]);
+    if(failures.length){
+      const result={status:'partial',request_id:manualRequest,deliveries,newlyAccepted};
+      return reply(manualRequest?200:502,result);
+    }
     if(manualRequest)await finishManual(newlyAccepted+previouslyAccepted>0);
     if(!newlyAccepted && !previouslyAccepted)return reply(200,{status:'saved'});
     if(!manualRequest)await ownedUpdate({sent_at:new Date().toISOString()});
-    return reply(200,{status:newlyAccepted?'accepted':'already_sent',newlyAccepted});
+    return reply(200,{status:newlyAccepted?'accepted':'already_sent',newlyAccepted,deliveries});
   }catch(error){
     return reply(502,{error:error instanceof Error?error.message:'Report failed. Check the function logs.'});
   }finally{
