@@ -12,6 +12,9 @@ set local role service_role;
 do $$ declare h uuid:=current_setting('test.house')::uuid; m date:=(date_trunc('month',now() at time zone 'Asia/Singapore')-interval '1 month')::date;
  k1 uuid:=gen_random_uuid(); k2 uuid:=gen_random_uuid(); a jsonb;b jsonb; cat uuid:=gen_random_uuid();
 begin
+ if not has_table_privilege('service_role','public.categories','select') or
+    not has_table_privilege('service_role','public.expenses','select') then
+   raise exception 'Report source tables are not readable by service_role'; end if;
  a:=public.prepare_manual_report(h,(m-interval '1 year')::date,k1); -- older selected month
  if (a->'stats'->>'month')::date<>(m-interval '1 year')::date or a->>'status'<>'claimed' then raise exception 'Wrong manual month'; end if;
  perform public.finish_manual_report(k1,true);

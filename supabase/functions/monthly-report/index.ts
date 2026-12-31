@@ -72,16 +72,18 @@ Deno.serve(async req=>{
     let presentation=existing.data.presentation_base64 as string|null;
     if(!presentation){
       const stop=new Date(stats.month+'T00:00:00Z');stop.setUTCMonth(stop.getUTCMonth()+1);
-      const categories=await db.from('categories').select('id,name').eq('household_id',household);
-      if(categories.error)throw new Error('Could not read report categories.');
-      const names=new Map(categories.data.map(c=>[c.id,c.name]));
+      // Keep category names consistent with the report's saved snapshot.
+      const names=new Map(stats.categories.map(c=>[c.id,c.name]));
       const expenses:ReportExpense[]=[];
       for(let page=0;page<20;page++){
         const start=page*500;
         const chunk=await db.from('expenses').select('spent_on,description,amount_sgd,is_fixed,trip_id,sgd_confirmed,category_id')
           .eq('household_id',household).gte('spent_on',stats.month).lt('spent_on',stop.toISOString().slice(0,10))
           .order('spent_on').order('id').range(start,start+499);
-        if(chunk.error)throw new Error('Could not read report expenses.');
+        if(chunk.error){
+          console.error('Report expense query failed',chunk.error);
+          throw new Error('Could not read report expenses. Check the Edge Function logs.');
+        }
         expenses.push(...chunk.data.map(e=>({...e,amount_sgd:Number(e.amount_sgd),category_name:names.get(e.category_id) || 'Uncategorized'})));
         if(chunk.data.length<500)break;
         if(page===19)throw new Error('Report has too many expenses to attach a presentation.');
