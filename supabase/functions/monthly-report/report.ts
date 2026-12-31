@@ -58,7 +58,12 @@ export async function deliverEmail(d:Delivery,key:string,mark:(id:string)=>Promi
       const seconds=Math.max(1,Number(response.headers.get('retry-after')) || 1);
       if(seconds<=5){await new Promise(resolve=>setTimeout(resolve,seconds*1000));continue}
     }
-    if(!response.ok)throw new Error('Resend rejected the email ('+response.status+'). Check the sender and retry.');
+    if(!response.ok){
+      const details=await response.json().catch(()=>null);
+      const reason=typeof details?.message==='string'
+        ? details.message.replace(/\s+/g,' ').slice(0,240) : '';
+      throw new Error('Resend rejected the email ('+response.status+')'+(reason?': '+reason:'. Check the sender and retry.'));
+    }
     const id=(await response.json()).id;
     if(typeof id!=='string' || !id)throw new Error('Resend did not confirm acceptance. Retry to check the same request.');
     await mark(id);return;

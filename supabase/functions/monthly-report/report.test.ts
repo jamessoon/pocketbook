@@ -49,6 +49,12 @@ describe('report providers and delivery',()=>{
     expect(requests[0].body).toEqual(requests[1].body)
     expect(delivery.provider_id).toBe('accepted')
   })
+  it('shows the provider reason for a rejected recipient without exposing a raw response',async()=>{
+    const delivery={id:'delivery2',payload:{to:['member@example.test']},first_attempt:new Date().toISOString(),provider_id:null}
+    const send=vi.fn(async()=>Response.json({name:'validation_error',message:'You can only send testing emails to your own email address.'},{status:403}))
+    await expect(deliverEmail(delivery,'key',async()=>{},send)).rejects.toThrow(
+      'Resend rejected the email (403): You can only send testing emails to your own email address.')
+  })
   it('stops ambiguous delivery retries before the provider forgets the key',()=>{
     expect(canRetry('2026-10-01T00:00:00Z',Date.parse('2026-10-01T22:59:00Z'))).toBe(true)
     expect(canRetry('2026-10-01T00:00:00Z',Date.parse('2026-10-01T23:00:00Z'))).toBe(false)
