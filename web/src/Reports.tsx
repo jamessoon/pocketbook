@@ -3,6 +3,7 @@ import {useMutation,useQuery,useQueryClient} from '@tanstack/react-query'
 import {Link,useLocation} from 'react-router-dom'
 import {today,shiftMonth} from './dates'
 import {supabase} from './client'
+import {beginReportSend,completeReportSend,reportSendKey,type RecipientDelivery} from './report-send'
 import {cash,monthName,highlights,spendingChange,type ReportStats} from '../../supabase/functions/monthly-report/report'
 import type {Household} from './types'
 
@@ -51,6 +52,8 @@ function ReportDetail({report}:{report:Report}){
 export function Reports({household}:{household:Household}){
   const client=useQueryClient()
   const [selected,setSelected]=useState(''),[notice,setNotice]=useState('')
+  const [pendingId,setPendingId]=useState<string|null>(null)
+  const [deliveries,setDeliveries]=useState<RecipientDelivery[]>([])
   const key=['reports',household.id]
   const query=useQuery({queryKey:key,queryFn:async()=>{
     const {data,error}=await supabase.from('reports').select('id,month,stats,sent_at,last_manual_sent_at').eq('household_id',household.id).order('month',{ascending:false})
@@ -59,6 +62,8 @@ export function Reports({household}:{household:Household}){
   }})
   const current=today(household.timezone).slice(0,7)+'-01'
   const month=selected || query.data?.[0]?.month || shiftMonth(current,-1)
+  const pendingKey=reportSendKey(household.id,month)
+  useEffect(()=>{setPendingId(localStorage.getItem(pendingKey));setDeliveries([])},[pendingKey])
   const report=query.data?.find(r=>r.month===month)
   const lastSent=[report?.sent_at,report?.last_manual_sent_at].filter((v):v is string=>!!v).sort().at(-1)
   const send=useMutation({mutationFn:async(input:{month:string;request_id:string})=>{
@@ -68,23 +73,34 @@ export function Reports({household}:{household:Household}){
       const detail=await result.error.context?.json?.().catch(()=>null)
       throw new Error(detail?.error || result.error.message)
     }
-    return result.data as {status:string;newlyAccepted?:number}
-  },onSuccess:({status,newlyAccepted})=>{
+    return result.data as {status:string;newlyAccepted?:number;deliveries?:typeof deliveries}
+  },onSuccess:({status,newlyAccepted,deliveries:results})=>{
+    setDeliveries(results || [])
+    completeReportSend(localStorage,pendingKey,status)
+    setPendingId(localStorage.getItem(pendingKey))
 
     const messages:Record<string,string>={
       busy:'This report is being prepared. Refresh shortly.',
       already_sent:'This send request has already been processed.',
-      accepted:'Resend accepted '+newlyAccepted+' new email'+(newlyAccepted===1?'':'s')+' for delivery.',
+      accepted:'Resend accepted '+newlyAccepted+' new email'+(newlyAccepted===1?'':'s')+'. Check the status for each recipient below.',
+      partial:'Some recipients were not accepted by Resend. Retry the pending addresses below.',
       sent:'The server is using the old report function. Deploy the updated monthly-report function to send the selected month.',
       saved:'Report saved. Add recipients in Settings to send it.',
     }
     setNotice(messages[status] || 'Check the saved report for its latest status.')
   },onSettled:()=>client.invalidateQueries({queryKey:key})})
+  const startSend=()=>{
+    const request_id=beginReportSend(localStorage,pendingKey)
+    setPendingId(request_id)
+    send.mutate({month,request_id})
+  }
   return <section className="history-page"><Link to="/">‹ Overview</Link><div className="section-head"><h1>Reports</h1><Link to="/settings#report-recipients">Recipients</Link></div>
     <div className="trip-actions"><label>Report month <input type="month" aria-label="Report month" min="1900-01" max={current.slice(0,7)} value={month.slice(0,7)}
       disabled={send.isPending} onChange={e=>{if(e.target.validity.valid && e.target.value){setSelected(e.target.value+'-01');setNotice('');send.reset()}}}/></label>
-      <button className="primary" disabled={send.isPending || query.isPending} onClick={()=>send.mutate({month,request_id:crypto.randomUUID()})}>{send.isPending?'Sending…':'Send report'}</button></div>
+      <button className="primary" disabled={send.isPending || query.isPending} onClick={startSend}>{send.isPending?'Sending…':pendingId?'Retry pending send':'Send report'}</button></div>
     {notice&&<p role="status">{notice}</p>}{(query.error || send.error)&&<p role="alert">{problem(send.error || query.error)}</p>}
+    {!!deliveries.length&&<section className="card"><h2>Recipient status</h2>{deliveries.map(d=><div className="trip-row" key={d.email}><span>{d.email}<small>{d.error || ({accepted:'Accepted by Resend; delivery to inbox is not confirmed',already_accepted:'Previously accepted by Resend; delivery to inbox is not confirmed',pending:'Pending; retry this send',removed:'Removed from recipients before sending'}[d.status])}</small></span></div>)}
+      <p>For an accepted email that did not arrive, check its status in <a href="https://resend.com/emails" target="_blank" rel="noreferrer">Resend Emails</a> for a bounce, suppression or delivery issue.</p></section>}
     {query.isPending?<p>Loading reports…</p>:report?<><div className="section-head"><h2>{monthName(report.month)}</h2>
       <small>{lastSent?'Last emailed '+new Intl.DateTimeFormat('en-SG',{timeZone:household.timezone,day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'}).format(new Date(lastSent)):'Saved'}</small></div><ReportDetail report={report}/></>:
       !query.error&&<section className="card"><h2>No saved report for {monthName(month)}</h2><p>Send report prepares this month’s figures and emails your listed recipients.</p></section>}
