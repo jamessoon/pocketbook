@@ -1,4 +1,5 @@
 import {describe,expect,it} from 'vitest';
+import JSZip from 'jszip';
 import {analyzeReport,type ReportExpense} from './analysis';
 import {reportPresentation} from './presentation';
 import type {ReportStats} from './report';
@@ -35,5 +36,10 @@ describe('monthly PowerPoint report',()=>{
     const base64=await reportPresentation(stats,expenses);
     expect(base64.startsWith('UEsDB')).toBe(true);
     expect(Buffer.from(base64,'base64').length).toBeGreaterThan(10000);
+    const zip=await JSZip.loadAsync(Buffer.from(base64,'base64'));
+    const categorySlide=await zip.file('ppt/slides/slide3.xml')?.async('string');
+    expect(categorySlide).toContain('Food &amp; drink');
+    expect(categorySlide).toContain('Shopping');
+    expect(zip.file('ppt/charts/chart1.xml')).toBeNull();
   });
 });

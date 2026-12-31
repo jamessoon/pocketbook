@@ -53,10 +53,19 @@ export async function reportPresentationFromAnalysis(s:ReportStats,a:ReturnType<
   {
     const slide=page('Where the money went','Largest categories in the household total',3);
     const top=[...s.categories].filter(c=>Number(c.amount)>0).sort((x,y)=>Number(y.amount)-Number(x.amount)).slice(0,6);
-    if(top.length)slide.addChart(deck.ChartType.bar,[{name:'SGD spent',labels:top.map(c=>c.name),values:top.map(c=>Number(c.amount))}],
-      {x:0.75,y:1.78,w:9.35,h:4.82,catAxisLabelFontSize:15,valAxisLabelFontSize:12,
-        showLegend:false,showValue:true,showTitle:false,chartColors:[color.green],showCatName:false,
-        valGridLine:{color:'D9E4DA',width:1},showBorder:false,showMarker:false,showShadow:false});
+    if(!top.length)text(slide,'No category spending this month',0.84,3.1,8.8,0.5,22,false,color.muted);
+    // Draw labels as ordinary slide text. Some mobile PowerPoint viewers show
+    // chart category indices (1–6) despite the names in the chart workbook.
+    const largest=Number(top[0]?.amount) || 1;
+    top.forEach((category,i)=>{
+      const y=1.89+i*0.75;
+      text(slide,category.name,0.84,y,2.25,0.38,16,true);
+      slide.addShape(deck.ShapeType.rect,{x:3.17,y:y+0.05,w:5.0,h:0.28,
+        line:{color:'E0E8E1',transparency:100},fill:{color:'E0E8E1'}});
+      slide.addShape(deck.ShapeType.rect,{x:3.17,y:y+0.05,w:Math.max(0.04,5.0*Number(category.amount)/largest),h:0.28,
+        line:{color:color.green,transparency:100},fill:{color:color.green}});
+      text(slide,money(Number(category.amount)),8.45,y,1.62,0.38,16,true);
+    });
     text(slide,'Food, grocery and snacks',10.3,2.32,2.6,0.7,17,true);
     text(slide,money(a.food),10.3,3.07,2.5,0.56,24,true,color.green);
     text(slide,'Shopping',10.3,4.28,2.5,0.38,17,true);
